@@ -19,6 +19,8 @@
 <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf-autotable/3.8.2/jspdf.plugin.autotable.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/jsQR/1.4.0/jsQR.min.js"></script>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css"/>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
 <link href="https://fonts.googleapis.com/css2?family=Bebas+Neue&family=DM+Sans:wght@300;400;500;600;700&display=swap" rel="stylesheet">
 <style>
   :root {
@@ -151,6 +153,10 @@
   .scan-corner{position:absolute;width:40px;height:40px;border-color:var(--lime);border-style:solid;border-width:0;}
   .scan-result-card{background:rgba(26,58,42,.95);border:2px solid var(--lime);border-radius:20px;padding:20px;max-width:420px;width:calc(100% - 32px);max-height:80vh;overflow-y:auto;}
 
+  /* ── Carte live ── */
+  #live-map{height:300px;border-radius:12px;overflow:hidden;isolation:isolate;z-index:0;}
+  .leaflet-container img,.leaflet-pane img,.leaflet-tile{max-width:none !important;max-height:none !important;}
+
   /* ── Answer modal ── */
   .answer-overlay{position:fixed;inset:0;z-index:8500;background:rgba(0,0,0,.75);display:flex;align-items:flex-end;justify-content:center;padding:0;backdrop-filter:blur(4px);}
   .answer-card{background:linear-gradient(180deg,#1e4434 0%,#162e22 100%);border-radius:24px 24px 0 0;padding:28px 24px 36px;width:100%;max-width:480px;border-top:2px solid rgba(116,198,157,.3);box-shadow:0 -12px 48px rgba(0,0,0,.5);}
@@ -205,6 +211,11 @@
       <div>
         <label class="block text-xs font-semibold mb-2" style="color:var(--lime);letter-spacing:.12em;text-transform:uppercase;">Prénom du coureur</label>
         <input id="input-prenom" class="input-field" type="text" placeholder="Ex: Alex, Marie..." maxlength="20" autocomplete="off"/>
+      </div>
+      <div id="cloud-code-wrap">
+        <label class="block text-xs font-semibold mb-2" style="color:var(--lime);letter-spacing:.12em;text-transform:uppercase;">Code de séance <span style="opacity:.5;text-transform:none;letter-spacing:0;">(donné par l'enseignant)</span></label>
+        <input id="input-session" class="input-field" type="text" placeholder="Ex: K7M2QX" maxlength="8" autocomplete="off" autocapitalize="characters" style="text-transform:uppercase;letter-spacing:.15em;"/>
+        <p id="session-error" style="color:#e63946;font-size:12px;margin-top:6px;min-height:16px;"></p>
       </div>
       <div>
         <label class="block text-xs font-semibold mb-3" style="color:var(--lime);letter-spacing:.12em;text-transform:uppercase;">Nombre de postes</label>
@@ -283,7 +294,7 @@
         <span class="gps-dot"></span>
         <span id="gps-label">GPS en attente…</span>
       </div>
-      <span id="gps-pts" style="font-size:11px;color:rgba(255,255,255,.25);font-family:'DM Sans',sans-serif;"></span>
+      <span style="display:flex;gap:10px;align-items:center;"><span id="sync-badge" style="font-size:11px;font-family:'DM Sans',sans-serif;"></span><span id="gps-pts" style="font-size:11px;color:rgba(255,255,255,.25);font-family:'DM Sans',sans-serif;"></span></span>
     </div>
 
     <!-- PLAN STRIP -->
@@ -427,6 +438,39 @@
           <svg width="14" height="14" viewBox="0 0 14 14" fill="none"><path d="M7 1L1 7l6 6M1 7h12" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
           Élèves
         </button>
+      </div>
+    </div>
+
+    <!-- SÉANCE EN LIGNE -->
+    <div id="live-panel" style="background:rgba(255,255,255,.05);border:1.5px solid rgba(255,255,255,.1);border-radius:16px;padding:14px;margin-bottom:18px;">
+      <div id="live-login">
+        <p style="color:var(--lime);font-size:11px;font-weight:700;letter-spacing:.12em;text-transform:uppercase;margin-bottom:10px;">Séance en ligne — suivi en direct</p>
+        <input id="live-code" class="input-field" type="text" placeholder="Code de séance" maxlength="8" autocomplete="off" autocapitalize="characters" style="margin-bottom:8px;text-transform:uppercase;letter-spacing:.15em;"/>
+        <input id="live-pin" class="input-field" type="password" placeholder="Mot de passe enseignant (6 car. min.)" maxlength="40" autocomplete="off" style="margin-bottom:10px;"/>
+        <div style="display:flex;gap:8px;">
+          <button onclick="liveConnect()" style="font-family:'Bebas Neue',sans-serif;font-size:15px;letter-spacing:.08em;padding:12px 10px;border-radius:12px;cursor:pointer;flex:1;background:rgba(116,198,157,.18);border:1.5px solid rgba(116,198,157,.4);color:var(--lime);">SE CONNECTER</button>
+          <button onclick="liveCreate()" style="font-family:'Bebas Neue',sans-serif;font-size:15px;letter-spacing:.08em;padding:12px 10px;border-radius:12px;cursor:pointer;flex:1;background:linear-gradient(135deg,var(--lime),#52b788);border:none;color:var(--forest);">NOUVELLE SÉANCE</button>
+        </div>
+        <p id="live-msg" style="font-size:12px;margin-top:8px;min-height:16px;"></p>
+      </div>
+      <div id="live-active" style="display:none;">
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
+          <div>
+            <p style="color:rgba(255,255,255,.4);font-size:10px;letter-spacing:.1em;text-transform:uppercase;">Code à donner aux élèves</p>
+            <p id="live-code-show" class="font-display" style="color:var(--gold);font-size:30px;letter-spacing:.18em;line-height:1.1;">—</p>
+          </div>
+          <div style="display:flex;gap:6px;">
+            <button id="live-copy" onclick="liveCopyCode()" style="background:rgba(255,255,255,.08);border:1.5px solid rgba(255,255,255,.12);border-radius:8px;padding:7px 10px;color:rgba(255,255,255,.7);font-size:12px;cursor:pointer;">Copier</button>
+            <button onclick="liveFit()" style="background:rgba(255,255,255,.08);border:1.5px solid rgba(255,255,255,.12);border-radius:8px;padding:7px 10px;color:rgba(255,255,255,.7);font-size:12px;cursor:pointer;">Recentrer</button>
+          </div>
+        </div>
+        <p id="live-status" style="font-size:11px;color:rgba(255,255,255,.35);margin:6px 0 8px;"></p>
+        <div id="live-map"></div>
+        <div id="live-list" style="margin-top:8px;"></div>
+        <div style="display:flex;gap:8px;margin-top:10px;">
+          <button onclick="liveLogout()" style="flex:1;background:rgba(255,255,255,.06);border:1.5px solid rgba(255,255,255,.12);border-radius:10px;padding:9px;color:rgba(255,255,255,.6);font-size:12px;cursor:pointer;">Se déconnecter</button>
+          <button onclick="liveDeleteSession()" style="flex:1;background:rgba(230,57,70,.12);border:1.5px solid rgba(230,57,70,.25);border-radius:10px;padding:9px;color:#e63946;font-size:12px;cursor:pointer;">🗑 Supprimer la séance</button>
+        </div>
       </div>
     </div>
 
@@ -632,8 +676,20 @@ function showScreen(id){ document.querySelectorAll('.screen').forEach(s=>s.class
 function startCountdown(){
   const p=document.getElementById('input-prenom').value.trim();
   if(!p){ document.getElementById('input-prenom').focus(); document.getElementById('input-prenom').style.borderColor='#e63946'; setTimeout(()=>document.getElementById('input-prenom').style.borderColor='',1500); return; }
-  state.prenom=p; state.validated=[]; state.laps=[];
+  state.prenom=p; state.validated=[]; state.laps=[]; cloud.code='';
   try{getAudio();}catch(e){}
+  const sc=(document.getElementById('input-session')?.value||'').trim().toUpperCase();
+  if(CLOUD_ON && sc){
+    const err=document.getElementById('session-error'); err.textContent='Vérification du code…';
+    rpc('session_exists',{p_code:sc}).then(ok=>{
+      if(!ok){ err.textContent='Code de séance inconnu.'; return; }
+      err.textContent=''; cloud.code=sc; runCountdown(p);
+    }).catch(()=>{ err.textContent=''; cloud.code=sc; runCountdown(p); }); // hors-ligne : envoi différé
+    return;
+  }
+  runCountdown(p);
+}
+function runCountdown(p){
   showScreen('countdown');
   document.getElementById('countdown-name').textContent=p.toUpperCase();
   let count=3; const D=document.getElementById('countdown-display');
@@ -649,10 +705,11 @@ function startRace(){
   document.getElementById('postes-done').textContent=0;
   document.getElementById('run-progress').style.width='0%';
   buildCheckpointGrid();
-  state.startTime=performance.now(); state.isRunning=true; state.laps=[];
+  state.startTime=Date.now(); state.isRunning=true; state.laps=[];
   state.timerInterval=setInterval(updateTimer,50);
   buildPlanStrip();
   startGPS();
+  cloudBegin(); startRunTick();
 }
 function buildCheckpointGrid(){
   const g=document.getElementById('checkpoint-grid'); g.innerHTML='';
@@ -668,13 +725,14 @@ function validateCheckpoint(num){
   if(state.validated.includes(num)){
     state.validated=state.validated.filter(n=>n!==num);
     state.laps=state.laps.filter(l=>l.num!==num);
+    cloud.rem.push(num); cloud.cps=cloud.cps.filter(c=>c.num!==num); persistRun();
     const b=document.getElementById(`cp-${num}`);
     b.classList.remove('validated');
     b.innerHTML=`<span>${num}</span><span class="checkpoint-label">Poste</span>`;
     updateRunProgress(); return;
   }
   // Capture le temps et la position GPS au moment exact du tap
-  const elapsed = performance.now()-state.startTime;
+  const elapsed = Date.now()-state.startTime;
   const pos = gpsCurrentPos ? { lat: gpsCurrentPos.lat, lng: gpsCurrentPos.lng, acc: gpsCurrentPos.acc } : null;
   // Ouvrir la modale de réponse
   pendingCheckpoint = { num, elapsed, pos };
@@ -711,28 +769,29 @@ function closeAnswerModal() {
   pendingCheckpoint = null;
 }
 
-function _doValidateCheckpoint(num, e, pos, answer) {
+function _doValidateCheckpoint(num, e, pos, answer, silent) {
   state.validated.push(num);
   state.laps.push({ num, time: e, pos, answer });
+  if(!silent) cloud.cps.push({ num, time: Math.round(e), lat: pos?pos.lat:null, lng: pos?pos.lng:null, acc: pos?pos.acc:null, answer: answer||'', ts: Date.now() });
   const b=document.getElementById(`cp-${num}`);
   b.classList.add('validated');
   const gpsBadgeHtml = pos
     ? `<span style="font-size:9px;color:rgba(255,255,255,.5);font-family:'DM Sans',sans-serif;">📍±${pos.acc}m</span>`
     : `<span style="font-size:9px;color:rgba(255,255,255,.25);font-family:'DM Sans',sans-serif;">📍—</span>`;
   const answerBadge = answer
-    ? `<span style="font-size:8px;color:rgba(255,255,255,.7);font-family:'DM Sans',sans-serif;max-width:90%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">💬 ${answer.substring(0,20)}${answer.length>20?'…':''}</span>`
+    ? `<span style="font-size:8px;color:rgba(255,255,255,.7);font-family:'DM Sans',sans-serif;max-width:90%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">💬 ${esc(answer.substring(0,20))}${answer.length>20?'…':''}</span>`
     : '';
   b.innerHTML=`<svg width="20" height="20" viewBox="0 0 20 20" fill="none"><path d="M4 10l5 5 7-8" stroke="white" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/></svg><span class="checkpoint-label" style="color:rgba(255,255,255,.9)">✓ ${num}</span>${gpsBadgeHtml}${answerBadge}`;
-  beepCheckpoint(); updateRunProgress(); updatePlanStrip();
+  if(!silent) beepCheckpoint(); updateRunProgress(); updatePlanStrip(); if(!silent) persistRun();
   if(state.validated.length===state.nbPostes){ const s=document.getElementById('btn-stop'); if(s){ s.style.animation='none'; s.style.animation='stop-pulse 1s ease-in-out infinite'; } }
 }
 function updateRunProgress(){ const p=(state.validated.length/state.nbPostes)*100; document.getElementById('run-progress').style.width=p+'%'; document.getElementById('postes-done').textContent=state.validated.length; }
-function updateTimer(){ if(!state.isRunning) return; const e=performance.now()-state.startTime; document.getElementById('timer-display').textContent=fmt(e); document.getElementById('timer-ms').textContent='.'+String(Math.floor(e%1000)).padStart(3,'0'); }
+function updateTimer(){ if(!state.isRunning) return; const e=Date.now()-state.startTime; document.getElementById('timer-display').textContent=fmt(e); document.getElementById('timer-ms').textContent='.'+String(Math.floor(e%1000)).padStart(3,'0'); }
 function fmt(ms){ const t=Math.floor(ms/1000); return `${String(Math.floor(t/60)).padStart(2,'0')}:${String(t%60).padStart(2,'0')}`; }
 function fmtFull(ms){ const m=Math.floor(ms/60000),s=Math.floor((ms%60000)/1000),x=Math.floor(ms%1000); return `${String(m).padStart(2,'0')}:${String(s).padStart(2,'0')}.${String(x).padStart(3,'0')}`; }
 
-function finishRace(){ if(!state.isRunning) return; state.isRunning=false; state.finalTime=performance.now()-state.startTime; clearInterval(state.timerInterval); stopGPS(); saveRace(); beepFinish(); showResults(); }
-function confirmAbandon(){ if(window.confirm('Abandonner la course ? Le temps ne sera pas enregistré.')){ state.isRunning=false; clearInterval(state.timerInterval); stopGPS(); newRace(); } }
+function finishRace(){ if(!state.isRunning) return; state.isRunning=false; state.finalTime=Date.now()-state.startTime; clearInterval(state.timerInterval); stopGPS(); stopRunTick(); saveRace(); cloudFinish(false); beepFinish(); showResults(); }
+function confirmAbandon(){ if(window.confirm('Abandonner la course ? Le temps ne sera pas enregistré.')){ state.finalTime=Date.now()-state.startTime; state.isRunning=false; clearInterval(state.timerInterval); stopGPS(); stopRunTick(); cloudFinish(true); newRace(); } }
 
 // ─── RESULTS ──────────────────────────────────────────
 function showResults(){
@@ -753,7 +812,7 @@ function showResults(){
         ? `<span style="font-size:10px;color:rgba(116,198,157,.6);display:block;margin-top:1px;">📍 ${l.pos.lat.toFixed(5)}, ${l.pos.lng.toFixed(5)} <span style="color:rgba(255,255,255,.2);">±${l.pos.acc}m</span></span>`
         : `<span style="font-size:10px;color:rgba(255,255,255,.2);display:block;margin-top:1px;">📍 position non disponible</span>`;
       const answerTag = l.answer
-        ? `<div style="margin-top:4px;background:rgba(116,198,157,.1);border:1px solid rgba(116,198,157,.2);border-radius:8px;padding:6px 10px;font-size:12px;color:rgba(255,255,255,.75);display:flex;align-items:flex-start;gap:6px;"><span style="color:var(--lime);flex-shrink:0;">💬</span><span>${l.answer}</span></div>`
+        ? `<div style="margin-top:4px;background:rgba(116,198,157,.1);border:1px solid rgba(116,198,157,.2);border-radius:8px;padding:6px 10px;font-size:12px;color:rgba(255,255,255,.75);display:flex;align-items:flex-start;gap:6px;"><span style="color:var(--lime);flex-shrink:0;">💬</span><span>${esc(l.answer)}</span></div>`
         : `<div style="margin-top:4px;font-size:11px;color:rgba(255,255,255,.2);">💬 Aucune réponse saisie</div>`;
       return `<div class="lap-item" style="flex-direction:column;align-items:stretch;gap:4px;">
         <div style="display:flex;justify-content:space-between;align-items:center;">
@@ -793,10 +852,12 @@ function newRace(){ showScreen('setup'); document.getElementById('countdown-disp
 
 // ─── SAVE / LOAD (localStorage) ───────────────────────
 function saveRace(){
-  const record={ id:Date.now(), prenom:state.prenom, nbPostes:state.nbPostes, validated:state.validated.length, finalTime:state.finalTime, laps:state.laps.map(l=>({num:l.num, time:l.time, pos:l.pos||null, answer:l.answer||''})), projet:state.projet.slice(), date:new Date().toISOString(), complete:state.validated.length===state.nbPostes, gpsTrace:encodeTrace(gpsTrace) };
-  const arr=getRaces(); arr.push(record); localStorage.setItem('orientation_races',JSON.stringify(arr));
+  const record={ id:Date.now(), cloudId:cloud.studentId||null, prenom:state.prenom, nbPostes:state.nbPostes, validated:state.validated.length, finalTime:state.finalTime, laps:state.laps.map(l=>({num:l.num, time:l.time, pos:l.pos||null, answer:l.answer||''})), projet:state.projet.slice(), date:new Date().toISOString(), complete:state.validated.length===state.nbPostes, gpsTrace:encodeTrace(gpsTrace) };
+  const arr=getLocalRaces(); arr.push(record); localStorage.setItem('orientation_races',JSON.stringify(arr));
 }
-function getRaces(){ try{ return JSON.parse(localStorage.getItem('orientation_races')||'[]'); }catch{ return []; } }
+function getLocalRaces(){ try{ return JSON.parse(localStorage.getItem('orientation_races')||'[]'); }catch{ return []; } }
+// Courses locales + courses de la séance en ligne (si l'enseignant est connecté)
+function getRaces(){ return getLocalRaces().concat(cloudRacesList()); }
 
 // ─── PIN ──────────────────────────────────────────────
 const PIN='1234'; let pin='';
@@ -816,7 +877,7 @@ function openProf(){
   document.querySelectorAll('.filter-btn').forEach(b=>b.classList.remove('active'));
   document.getElementById('filter-all').classList.add('active');
   document.getElementById('sort-select').value='date_desc';
-  showScreen('prof'); renderProfDashboard();
+  showScreen('prof'); renderProfDashboard(); liveOnOpen();
 }
 function setFilter(f){ currentFilter=f; document.querySelectorAll('.filter-btn').forEach(b=>b.classList.remove('active')); document.getElementById('filter-'+f).classList.add('active'); renderProfTable(); }
 function renderProfDashboard(){ renderProfStats(); renderProfTable(); }
@@ -844,7 +905,7 @@ function renderProfTable(){
     const dateStr=new Date(r.date).toLocaleDateString('fr-FR',{day:'2-digit',month:'short',hour:'2-digit',minute:'2-digit'});
     const bar=r.complete?'var(--lime)':pct>=50?'var(--gold)':'#e63946';
     const projetRow = (r.projet && r.projet.length) ? `<div style="margin-top:8px;display:flex;align-items:center;gap:6px;flex-wrap:wrap;"><span style="font-size:10px;color:rgba(255,255,255,.3);text-transform:uppercase;letter-spacing:.07em;flex-shrink:0;">Projet :</span>${r.projet.map((n,i)=>`<span style="font-family:'Bebas Neue',sans-serif;font-size:12px;background:rgba(255,255,255,.07);border-radius:99px;padding:2px 8px;color:rgba(255,255,255,.5);">${i+1}→${n}</span>`).join('')}</div>` : '';
-    return `<div class="race-row" style="animation-delay:${i*.04}s"><div class="flex items-center justify-between mb-2"><div class="flex items-center gap-3"><span style="font-size:22px;">${medal}</span><div><p class="font-display text-white" style="font-size:20px;letter-spacing:.03em;">${r.prenom}</p><p style="color:rgba(255,255,255,.3);font-size:11px;">${dateStr}</p></div></div><div class="text-right"><p class="font-display text-white" style="font-size:20px;">${fmtFull(r.finalTime)}</p><p style="color:rgba(255,255,255,.35);font-size:12px;">${r.validated}/${r.nbPostes} postes</p></div></div><div style="height:4px;background:rgba(255,255,255,.06);border-radius:99px;overflow:hidden;"><div style="height:100%;width:${pct}%;background:${bar};border-radius:99px;transition:width .5s;"></div></div>${projetRow}</div>`;
+    return `<div class="race-row" style="animation-delay:${i*.04}s"><div class="flex items-center justify-between mb-2"><div class="flex items-center gap-3"><span style="font-size:22px;">${medal}</span><div><p class="font-display text-white" style="font-size:20px;letter-spacing:.03em;">${esc(r.prenom)}</p><p style="color:rgba(255,255,255,.3);font-size:11px;">${dateStr}</p></div></div><div class="text-right"><p class="font-display text-white" style="font-size:20px;">${fmtFull(r.finalTime)}</p><p style="color:rgba(255,255,255,.35);font-size:12px;">${r.validated}/${r.nbPostes} postes</p></div></div><div style="height:4px;background:rgba(255,255,255,.06);border-radius:99px;overflow:hidden;"><div style="height:100%;width:${pct}%;background:${bar};border-radius:99px;transition:width .5s;"></div></div>${projetRow}</div>`;
   }).join('');
 }
 
@@ -1210,8 +1271,8 @@ let gpsLastSaved = 0;
 let gpsCurrentPos = null; // dernière position connue (mise à jour en continu)
 const GPS_INTERVAL = 5000; // save 1 point every 5s
 
-function startGPS() {
-  gpsTrace = []; gpsLastSaved = 0; gpsCurrentPos = null;
+function startGPS(resume) {
+  if (!resume) { gpsTrace = []; gpsLastSaved = 0; gpsCurrentPos = null; }
   const badge = document.getElementById('gps-badge');
   const label = document.getElementById('gps-label');
   if (!navigator.geolocation) {
@@ -1227,10 +1288,11 @@ function startGPS() {
       label.textContent = `GPS actif — ±${acc}m`;
       // Toujours mémoriser la position courante
       gpsCurrentPos = { lat: pos.coords.latitude, lng: pos.coords.longitude, acc };
-      const now = performance.now() - state.startTime;
+      const now = Date.now() - state.startTime;
       if (now - gpsLastSaved >= GPS_INTERVAL || gpsTrace.length === 0) {
         gpsTrace.push({ lat: pos.coords.latitude, lng: pos.coords.longitude, t: Math.round(now) });
         gpsLastSaved = now;
+        cloud.pts.push({ lat: pos.coords.latitude, lng: pos.coords.longitude, acc, t: Math.round(now), ts: Date.now() });
         const pts = document.getElementById('gps-pts');
         if (pts) pts.textContent = gpsTrace.length + ' pts';
       }
@@ -1393,10 +1455,11 @@ function buildTraceDataURL(r, wPx, hPx) {
 // ─── QR CODE ──────────────────────────────────────────
 function buildQRPayload() {
   // Laps : [num, timeMs, lat|null, lng|null, acc|null]
-  const laps = state.laps.map(l => l.pos
-    ? [l.num, Math.round(l.time), Math.round(l.pos.lat*1e5), Math.round(l.pos.lng*1e5), l.pos.acc]
-    : [l.num, Math.round(l.time)]
-  );
+  const laps = state.laps.map(l => [
+    l.num, Math.round(l.time),
+    l.pos ? Math.round(l.pos.lat*1e5) : null, l.pos ? Math.round(l.pos.lng*1e5) : null, l.pos ? l.pos.acc : null,
+    (l.answer || '').slice(0, 30)
+  ]);
   const payload = {
     v: 1,
     n: state.prenom,
@@ -1579,21 +1642,359 @@ function saveScannedRaceData(r) {
     validated: r.vl, finalTime: r.t,
     laps: (r.l || []).map(lap => ({
       num: lap[0], time: lap[1],
-      pos: lap.length >= 4 ? { lat: lap[2]/1e5, lng: lap[3]/1e5, acc: lap[4] || null } : null,
+      pos: (lap.length >= 4 && lap[2] != null) ? { lat: lap[2]/1e5, lng: lap[3]/1e5, acc: lap[4] || null } : null,
       answer: lap[5] || ''
     })),
     projet: r.pr || [], date: r.d ? r.d + ':00Z' : new Date().toISOString(),
     complete: r.vl === r.nb, gpsTrace: r.g || '',
     source: 'qr'
   };
-  const arr = getRaces();
+  const arr = getLocalRaces();
   // Éviter les doublons (même prénom + même temps)
   const dup = arr.find(x => x.prenom === record.prenom && x.finalTime === record.finalTime);
   if (!dup) { arr.push(record); localStorage.setItem('orientation_races', JSON.stringify(arr)); }
 }
 
+// ═══════════════════════════════════════════════════════
+//  SUIVI EN LIGNE — SUPABASE
+//  1) Crée un projet sur supabase.com
+//  2) Exécute supabase_setup.sql (SQL Editor)
+//  3) Colle ci-dessous l'URL du projet et la clé publique (anon / publishable)
+// ═══════════════════════════════════════════════════════
+const SUPABASE_URL = 'https://VOTRE-PROJET.supabase.co';
+const SUPABASE_KEY = 'VOTRE_CLE_PUBLIQUE';
+const CLOUD_ON = !/VOTRE/.test(SUPABASE_URL + SUPABASE_KEY);
+
+const RUN_KEY = 'orientation_active_run';
+const OUTBOX_KEY = 'orientation_outbox';
+const LIVE_CODE_KEY = 'orientation_live_code';
+const LIVE_PIN_KEY = 'orientation_live_pin'; // sessionStorage seulement
+
+function esc(s){ return String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
+
+async function rpc(fn, args){
+  const body = JSON.stringify(args);
+  let r;
+  try {
+    r = await fetch(`${SUPABASE_URL}/rest/v1/rpc/${fn}`, {
+      method: 'POST',
+      headers: { 'apikey': SUPABASE_KEY, 'Content-Type': 'application/json' },
+      body, keepalive: body.length < 60000
+    });
+  } catch (e) { e.network = true; throw e; }
+  if (!r.ok) {
+    const txt = await r.text();
+    const e = new Error(txt); e.status = r.status; e.network = (r.status >= 500 || r.status === 429);
+    throw e;
+  }
+  const t = await r.text();
+  return t ? JSON.parse(t) : null;
+}
+
+function newUUID(){
+  if (crypto.randomUUID) return crypto.randomUUID();
+  const b = crypto.getRandomValues(new Uint8Array(16));
+  b[6] = (b[6] & 15) | 64; b[8] = (b[8] & 63) | 128;
+  const h = [...b].map(x => x.toString(16).padStart(2, '0')).join('');
+  return `${h.slice(0,8)}-${h.slice(8,12)}-${h.slice(12,16)}-${h.slice(16,20)}-${h.slice(20)}`;
+}
+
+// ═══════════ CÔTÉ ÉLÈVE ═══════════
+const cloud = { code: '', studentId: null, pts: [], cps: [], rem: [], flushing: false };
+let runTick = null;
+
+function outboxGet(){ try { return JSON.parse(localStorage.getItem(OUTBOX_KEY) || '[]'); } catch { return []; } }
+function outboxSet(a){ try { localStorage.setItem(OUTBOX_KEY, JSON.stringify(a)); } catch (e) {} }
+function cloudEnqueue(fn, args){ const o = outboxGet(); o.push({ fn, args }); outboxSet(o); }
+
+// Regroupe positions / postes en attente dans la file d'envoi (persistée sur l'appareil)
+function cloudStage(){
+  if (!cloud.studentId || (!cloud.pts.length && !cloud.cps.length && !cloud.rem.length)) return;
+  cloudEnqueue('student_push', { p_id: cloud.studentId, p_points: cloud.pts, p_checkpoints: cloud.cps, p_removed: cloud.rem });
+  cloud.pts = []; cloud.cps = []; cloud.rem = [];
+}
+
+// Envoie la file dans l'ordre. Coupure réseau → on garde tout et on réessaiera.
+async function cloudFlush(){
+  if (!CLOUD_ON || cloud.flushing) return;
+  cloud.flushing = true;
+  try {
+    for (;;) {
+      const o = outboxGet(); if (!o.length) break;
+      try { await rpc(o[0].fn, o[0].args); }
+      catch (e) { if (e.network) break; console.warn('Supabase :', e.message); } // erreur définitive → on abandonne cet envoi
+      const c = outboxGet(); c.shift(); outboxSet(c);
+    }
+  } finally { cloud.flushing = false; updateSyncBadge(); }
+}
+
+function updateSyncBadge(){
+  const b = document.getElementById('sync-badge'); if (!b) return;
+  if (!CLOUD_ON || !cloud.code) { b.textContent = ''; return; }
+  const pending = outboxGet().length + ((cloud.pts.length || cloud.cps.length || cloud.rem.length) ? 1 : 0);
+  b.textContent = pending ? '☁ en attente' : '☁ envoyé';
+  b.style.color = pending ? '#f0a500' : 'rgba(116,198,157,.85)';
+}
+
+function cloudBegin(){
+  cloud.pts = []; cloud.cps = []; cloud.rem = []; cloud.studentId = null;
+  if (!CLOUD_ON || !cloud.code) { updateSyncBadge(); return; }
+  cloud.studentId = newUUID();
+  try { localStorage.setItem('orientation_session_code', cloud.code); } catch (e) {}
+  cloudEnqueue('student_start', { p_id: cloud.studentId, p_code: cloud.code, p_prenom: state.prenom, p_nb: state.nbPostes, p_projet: state.projet.slice(), p_started: state.startTime });
+  cloudFlush();
+}
+
+function cloudFinish(abandoned){
+  if (!cloud.studentId) return;
+  cloudStage();
+  cloudEnqueue('student_finish', { p_id: cloud.studentId, p_final: Math.round(state.finalTime), p_complete: !abandoned && state.validated.length === state.nbPostes, p_abandoned: !!abandoned });
+  cloudFlush();
+  cloud.studentId = null;
+}
+
+// Sauvegarde de la course en cours : permet de la reprendre si l'appli est fermée
+function persistRun(){
+  try {
+    if (!state.isRunning) { localStorage.removeItem(RUN_KEY); return; }
+    localStorage.setItem(RUN_KEY, JSON.stringify({
+      prenom: state.prenom, nbPostes: state.nbPostes, projet: state.projet, startTime: state.startTime,
+      laps: state.laps, validated: state.validated, gpsTrace,
+      studentId: cloud.studentId, code: cloud.code, savedAt: Date.now()
+    }));
+  } catch (e) {}
+}
+function startRunTick(){
+  clearInterval(runTick);
+  runTick = setInterval(() => { cloudStage(); cloudFlush(); persistRun(); updateSyncBadge(); }, 5000);
+  persistRun(); updateSyncBadge();
+}
+function stopRunTick(){ clearInterval(runTick); runTick = null; try { localStorage.removeItem(RUN_KEY); } catch (e) {} }
+
+function tryResumeRun(){
+  let r = null;
+  try { r = JSON.parse(localStorage.getItem(RUN_KEY) || 'null'); } catch (e) {}
+  if (!r) return;
+  if (Date.now() - r.savedAt > 6 * 3600e3) { localStorage.removeItem(RUN_KEY); return; }
+  const info = `Une course est en cours pour ${r.prenom} (${fmt(Date.now() - r.startTime)} écoulées, ${r.validated.length}/${r.nbPostes} postes).\n\nLa reprendre ?`;
+  if (!window.confirm(info)) {
+    if (r.studentId) { cloudEnqueue('student_finish', { p_id: r.studentId, p_final: Math.round(r.savedAt - r.startTime), p_complete: false, p_abandoned: true }); cloudFlush(); }
+    localStorage.removeItem(RUN_KEY); return;
+  }
+  state.prenom = r.prenom; state.nbPostes = r.nbPostes; state.projet = r.projet || [];
+  state.startTime = r.startTime; state.validated = []; state.laps = []; state.isRunning = true;
+  cloud.code = r.code || ''; cloud.studentId = r.studentId || null; cloud.pts = []; cloud.cps = []; cloud.rem = [];
+  showScreen('running');
+  document.getElementById('run-name').textContent = state.prenom.toUpperCase();
+  document.getElementById('postes-total').textContent = state.nbPostes;
+  buildCheckpointGrid(); buildPlanStrip();
+  (r.laps || []).forEach(l => _doValidateCheckpoint(l.num, l.time, l.pos || null, l.answer || '', true));
+  gpsTrace = r.gpsTrace || []; gpsLastSaved = gpsTrace.length ? gpsTrace[gpsTrace.length - 1].t : 0;
+  state.timerInterval = setInterval(updateTimer, 50);
+  startGPS(true); startRunTick();
+}
+
+function initCloudUI(){
+  const w = document.getElementById('cloud-code-wrap'); if (!w) return;
+  if (!CLOUD_ON) { w.style.display = 'none'; return; }
+  document.getElementById('input-session').value = localStorage.getItem('orientation_session_code') || '';
+}
+
+// L'écran peut être verrouillé par l'élève (économie de batterie) : au retour, on relance le GPS
+document.addEventListener('visibilitychange', () => {
+  if (!state.isRunning) return;
+  if (document.visibilityState === 'hidden') { cloudStage(); cloudFlush(); persistRun(); }
+  else { stopGPS(); startGPS(true); updateTimer(); cloudFlush(); }
+});
+window.addEventListener('pagehide', () => { if (state.isRunning) { cloudStage(); cloudFlush(); persistRun(); } });
+window.addEventListener('online', cloudFlush);
+
+// ═══════════ CÔTÉ ENSEIGNANT ═══════════
+const live = { code: '', pin: '', since: 0, students: {}, cps: [], pts: {}, timer: null, map: null, layers: {}, cpLayer: null, fitted: false, sig: '' };
+const LIVE_COLORS = ['#e63946','#f0a500','#4cc9f0','#b5179e','#74c69d','#ff7b00','#4361ee','#f72585','#2a9d8f','#9b5de5'];
+
+// Courses issues du serveur, au même format que les courses locales (tableau, PDF… inchangés)
+function cloudRacesList(){
+  if (!live.code) return [];
+  const localIds = new Set(getLocalRaces().map(r => r.cloudId).filter(Boolean));
+  return Object.values(live.students).filter(s => !localIds.has(s.id)).map(s => {
+    const laps = live.cps.filter(c => c.student_id === s.id).sort((a, b) => a.time_ms - b.time_ms)
+      .map(c => ({ num: c.num, time: Number(c.time_ms), pos: c.lat != null ? { lat: c.lat, lng: c.lng, acc: c.acc } : null, answer: c.answer || '' }));
+    const pts = (live.pts[s.id] || []).slice().sort((a, b) => a.t - b.t);
+    const last = Math.max(laps.length ? laps[laps.length - 1].time : 0, pts.length ? Number(pts[pts.length - 1].t) : 0);
+    return {
+      id: Number(s.started_ms), cloudId: s.id, prenom: s.prenom, nbPostes: s.nb_postes,
+      validated: laps.length, finalTime: (s.finished && s.final_ms != null) ? Number(s.final_ms) : last,
+      laps, projet: s.projet || [], date: new Date(Number(s.started_ms)).toISOString(),
+      complete: laps.length === s.nb_postes,
+      gpsTrace: encodeTrace(pts.map(p => ({ lat: p.lat, lng: p.lng, t: Number(p.t) }))),
+      source: 'cloud', live: !s.finished
+    };
+  });
+}
+
+function liveMsg(text, err){ const m = document.getElementById('live-msg'); if (!m) return; m.textContent = text; m.style.color = err ? '#e63946' : 'rgba(255,255,255,.5)'; }
+
+async function liveCreate(){
+  if (!CLOUD_ON) return liveMsg('Supabase n\'est pas configuré (voir SUPABASE_URL dans le code).', true);
+  const pin = document.getElementById('live-pin').value;
+  if (pin.length < 6) return liveMsg('Choisis un mot de passe de 6 caractères minimum.', true);
+  const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  liveMsg('Création de la séance…');
+  for (let i = 0; i < 5; i++) {
+    const a = new Uint32Array(6); crypto.getRandomValues(a);
+    const code = [...a].map(n => alphabet[n % alphabet.length]).join('');
+    try {
+      if (await rpc('create_session', { p_code: code, p_pin: pin })) {
+        document.getElementById('live-code').value = code;
+        return liveConnect(code, pin);
+      }
+    } catch (e) { return liveMsg('Création impossible : ' + (e.message || 'réseau'), true); }
+  }
+  liveMsg('Impossible de générer un code, réessaie.', true);
+}
+
+async function liveConnect(code, pin){
+  if (!CLOUD_ON) return liveMsg('Supabase n\'est pas configuré (voir SUPABASE_URL dans le code).', true);
+  code = (typeof code === 'string' ? code : document.getElementById('live-code').value).trim().toUpperCase();
+  pin = (typeof pin === 'string' ? pin : document.getElementById('live-pin').value);
+  if (!code || !pin) return liveMsg('Code de séance et mot de passe requis.', true);
+  liveMsg('Connexion…');
+  Object.assign(live, { code, pin, since: 0, students: {}, cps: [], pts: {}, sig: '', fitted: false });
+  try {
+    await liveRefresh(true);
+  } catch (e) {
+    live.code = '';
+    return liveMsg(/acces refuse/.test(e.message) ? 'Code ou mot de passe incorrect.' : 'Connexion impossible : ' + (e.message || 'réseau'), true);
+  }
+  try { localStorage.setItem(LIVE_CODE_KEY, code); sessionStorage.setItem(LIVE_PIN_KEY, pin); } catch (e) {}
+  liveMsg('');
+  document.getElementById('live-login').style.display = 'none';
+  document.getElementById('live-active').style.display = 'block';
+  document.getElementById('live-code-show').textContent = code;
+  ensureLiveMap(); renderLive(); renderProfDashboard();
+  setTimeout(() => { if (live.map) live.map.invalidateSize(); liveFit(); }, 200);
+  clearInterval(live.timer);
+  live.timer = setInterval(() => {
+    if (!document.getElementById('screen-prof').classList.contains('active')) return;
+    liveRefresh().catch(() => { const s = document.getElementById('live-status'); if (s) s.textContent = '⚠ connexion perdue — nouvelle tentative…'; });
+  }, 5000);
+}
+
+async function liveRefresh(){
+  const d = await rpc('teacher_fetch', { p_code: live.code, p_pin: live.pin, p_since: live.since });
+  live.students = {}; d.students.forEach(s => live.students[s.id] = s);
+  live.cps = d.checkpoints || [];
+  (d.points || []).forEach(p => { (live.pts[p.s] = live.pts[p.s] || []).push(p); });
+  live.since = d.max_id || live.since;
+  const s = document.getElementById('live-status'); if (s) s.textContent = '● en direct — mis à jour ' + new Date().toLocaleTimeString('fr-FR');
+  renderLive();
+  const sig = JSON.stringify([d.students.map(x => [x.id, x.finished]), live.cps.length]);
+  if (sig !== live.sig) { live.sig = sig; if (document.getElementById('screen-prof').classList.contains('active')) renderProfDashboard(); }
+}
+
+function liveOnOpen(){
+  const panel = document.getElementById('live-panel'); if (!panel) return;
+  panel.style.display = CLOUD_ON ? '' : 'none';
+  if (!CLOUD_ON) return;
+  if (live.code) { liveRefresh().catch(() => {}); setTimeout(() => live.map && live.map.invalidateSize(), 150); return; }
+  const c = localStorage.getItem(LIVE_CODE_KEY), p = sessionStorage.getItem(LIVE_PIN_KEY);
+  if (c) document.getElementById('live-code').value = c;
+  if (c && p) liveConnect(c, p);
+}
+
+function liveLogout(){
+  clearInterval(live.timer);
+  try { sessionStorage.removeItem(LIVE_PIN_KEY); } catch (e) {}
+  Object.assign(live, { code: '', pin: '', since: 0, students: {}, cps: [], pts: {}, sig: '', fitted: false });
+  if (live.map) { Object.values(live.layers).forEach(l => { live.map.removeLayer(l.line); live.map.removeLayer(l.marker); }); live.layers = {}; if (live.cpLayer) live.cpLayer.clearLayers(); }
+  document.getElementById('live-active').style.display = 'none';
+  document.getElementById('live-login').style.display = 'block';
+  document.getElementById('live-pin').value = '';
+  renderProfDashboard();
+}
+
+async function liveDeleteSession(){
+  if (!window.confirm('Supprimer définitivement la séance et TOUTES ses données (positions, réponses) du serveur ?\n\nPense à exporter le PDF avant.')) return;
+  try { await rpc('teacher_delete', { p_code: live.code, p_pin: live.pin }); try { localStorage.removeItem(LIVE_CODE_KEY); } catch (e) {} liveLogout(); alert('Séance supprimée.'); }
+  catch (e) { alert('Suppression impossible : ' + e.message); }
+}
+
+function liveCopyCode(){ try { navigator.clipboard.writeText(live.code); liveMsg(''); const b = document.getElementById('live-copy'); b.textContent = 'Copié ✓'; setTimeout(() => b.textContent = 'Copier', 1500); } catch (e) {} }
+
+function ensureLiveMap(){
+  if (live.map || typeof L === 'undefined') return;
+  live.map = L.map('live-map').setView([46.6, 2.4], 6);
+  L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, attribution: '© OpenStreetMap' }).addTo(live.map);
+  live.cpLayer = L.layerGroup().addTo(live.map);
+}
+
+function liveFit(){
+  if (!live.map) return;
+  const all = [];
+  Object.values(live.pts).forEach(a => a.forEach(p => all.push([p.lat, p.lng])));
+  if (all.length) { live.map.fitBounds(L.latLngBounds(all).pad(0.2), { maxZoom: 18 }); live.fitted = true; }
+}
+
+function fmtAge(s){ return s < 60 ? s + ' s' : s < 3600 ? Math.floor(s / 60) + ' min' : Math.floor(s / 3600) + ' h ' + Math.floor((s % 3600) / 60) + ' min'; }
+
+function renderLive(){
+  if (!live.code) return;
+  const now = Date.now();
+  const studs = Object.values(live.students).sort((a, b) => a.prenom.localeCompare(b.prenom));
+  const list = document.getElementById('live-list');
+  if (!studs.length) { list.innerHTML = '<p style="color:rgba(255,255,255,.3);font-size:13px;text-align:center;padding:14px 0;">Aucun élève connecté pour l\'instant.<br>Donne-leur le code de séance.</p>'; }
+  else list.innerHTML = studs.map((s, i) => {
+    const col = LIVE_COLORS[i % LIVE_COLORS.length];
+    const pts = live.pts[s.id] || [], lp = pts[pts.length - 1];
+    const cps = live.cps.filter(c => c.student_id === s.id).sort((a, b) => a.num - b.num);
+    const lastTs = Math.max(lp ? Number(lp.ts) : 0, ...cps.map(c => Number(c.ts) || 0));
+    const age = lastTs ? Math.max(0, Math.round((now - lastTs) / 1000)) : null;
+    let label, dot;
+    if (s.finished) { label = s.abandoned ? 'Abandon' : 'Terminé'; dot = 'rgba(255,255,255,.35)'; }
+    else if (age === null) { label = 'En attente du GPS'; dot = '#f0a500'; }
+    else if (age < 30) { label = 'En direct'; dot = '#74c69d'; }
+    else { label = 'Dernière position il y a ' + fmtAge(age); dot = age < 180 ? '#f0a500' : '#e63946'; }
+    const chips = cps.map(c => `<span style="display:inline-block;background:rgba(116,198,157,.1);border:1px solid rgba(116,198,157,.2);border-radius:8px;padding:2px 8px;margin:2px 4px 2px 0;font-size:11px;color:rgba(255,255,255,.75);"><b style="color:var(--lime);">${c.num}</b>${c.answer ? ' · ' + esc(c.answer) : ' · <i style="opacity:.4">—</i>'}</span>`).join('');
+    return `<div style="border-top:1px solid rgba(255,255,255,.07);padding:10px 0;">
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
+        <div style="display:flex;align-items:center;gap:8px;min-width:0;">
+          <span style="width:12px;height:12px;border-radius:50%;background:${col};flex-shrink:0;"></span>
+          <span class="font-display" style="color:white;font-size:17px;letter-spacing:.03em;">${esc(s.prenom)}</span>
+        </div>
+        <span style="font-size:11px;color:${dot};white-space:nowrap;">● ${label}</span>
+      </div>
+      <div style="font-size:11px;color:rgba(255,255,255,.4);margin:3px 0 4px 20px;">${cps.length}/${s.nb_postes} postes${lp ? ' · ±' + (lp.acc ?? '?') + ' m' : ''}</div>
+      <div style="margin-left:20px;">${chips}</div></div>`;
+  }).join('');
+
+  if (!live.map) return;
+  studs.forEach((s, i) => {
+    const col = LIVE_COLORS[i % LIVE_COLORS.length];
+    const pts = live.pts[s.id] || []; if (!pts.length) return;
+    const ll = pts.map(p => [p.lat, p.lng]), last = ll[ll.length - 1];
+    let l = live.layers[s.id];
+    if (!l) {
+      l = live.layers[s.id] = {
+        line: L.polyline(ll, { color: col, weight: 3, opacity: .8 }).addTo(live.map),
+        marker: L.marker(last, { icon: L.divIcon({ className: '', iconSize: [26, 26], iconAnchor: [13, 13], html: `<div style="width:26px;height:26px;border-radius:50%;background:${col};border:2px solid #fff;color:#fff;font:700 13px/22px sans-serif;text-align:center;box-shadow:0 2px 6px rgba(0,0,0,.5);">${esc(s.prenom.charAt(0).toUpperCase())}</div>` }) }).addTo(live.map)
+      };
+      l.marker.bindTooltip(esc(s.prenom), { direction: 'top', offset: [0, -12] });
+    } else { l.line.setLatLngs(ll); l.marker.setLatLng(last); }
+  });
+  live.cpLayer.clearLayers();
+  live.cps.forEach(c => {
+    if (c.lat == null) return;
+    const s = live.students[c.student_id]; if (!s) return;
+    L.circleMarker([c.lat, c.lng], { radius: 6, color: '#fff', weight: 1.5, fillColor: '#f0a500', fillOpacity: 1 })
+      .bindTooltip(`Poste ${c.num} — ${esc(s.prenom)}${c.answer ? ' : ' + esc(c.answer) : ''}`).addTo(live.cpLayer);
+  });
+  if (!live.fitted) liveFit();
+}
+
 // ─── INIT ─────────────────────────────────────────────
 renderPostesPreview();
+initCloudUI(); cloudFlush(); setTimeout(tryResumeRun, 400);
 </script>
 
 
