@@ -2,7 +2,7 @@
 <html lang="fr">
 <head>
 <meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, minimum-scale=1.0, maximum-scale=1.0, user-scalable=no">
 <title>🧭 Course d'Orientation</title>
 
 <!-- ═══ PWA ═══ -->
@@ -152,6 +152,11 @@
   #scan-video{width:100%;max-width:400px;border-radius:16px;border:3px solid var(--lime);}
   .scan-corner{position:absolute;width:40px;height:40px;border-color:var(--lime);border-style:solid;border-width:0;}
   .scan-result-card{background:rgba(26,58,42,.95);border:2px solid var(--lime);border-radius:20px;padding:20px;max-width:420px;width:calc(100% - 32px);max-height:80vh;overflow-y:auto;}
+
+  /* ── Anti-zoom mobile : un double-tap ne zoome plus, les clics répétés restent des clics ── */
+  html,body,*{touch-action:manipulation;-webkit-tap-highlight-color:transparent;}
+  html{-webkit-text-size-adjust:100%;text-size-adjust:100%;}
+  button,[onclick]{-webkit-user-select:none;user-select:none;-webkit-touch-callout:none;}
 
   /* ── Carte live ── */
   #live-map{height:300px;border-radius:12px;overflow:hidden;isolation:isolate;z-index:0;}
@@ -506,7 +511,7 @@
 </div>
 
 <!-- ══════════════ ANSWER MODAL ══════════════ -->
-<div id="answer-overlay" class="answer-overlay" style="display:none;" onclick="if(event.target===this)skipAnswer()">
+<div id="answer-overlay" class="answer-overlay" style="display:none;">
   <div class="answer-card">
     <div class="flex items-center gap-4 mb-5">
       <div class="answer-num-badge" id="answer-num-badge">1</div>
@@ -528,6 +533,7 @@
       </span>
     </button>
     <button class="btn-skip-answer" onclick="skipAnswer()">Pas de réponse à ce poste</button>
+    <button class="btn-skip-answer" style="color:rgba(230,57,70,.7);padding-top:2px;" onclick="closeAnswerModal()">Annuler — je me suis trompé de poste</button>
   </div>
 </div>
 
@@ -739,7 +745,9 @@ function validateCheckpoint(num){
   openAnswerModal(num, elapsed);
 }
 
+let answerOpenedAt = 0;
 function openAnswerModal(num, elapsed) {
+  answerOpenedAt = Date.now();
   document.getElementById('answer-num-badge').textContent = num;
   document.getElementById('answer-modal-title').textContent = 'POSTE ' + num;
   document.getElementById('answer-modal-time').textContent = 'Temps : ' + fmtFull(elapsed);
@@ -751,14 +759,14 @@ function openAnswerModal(num, elapsed) {
 }
 
 function confirmAnswer() {
-  if(!pendingCheckpoint) return;
+  if(!pendingCheckpoint || Date.now()-answerOpenedAt<450) return; // ignore les doubles-taps
   const answerText = document.getElementById('answer-input').value.trim();
   _doValidateCheckpoint(pendingCheckpoint.num, pendingCheckpoint.elapsed, pendingCheckpoint.pos, answerText);
   closeAnswerModal();
 }
 
 function skipAnswer() {
-  if(!pendingCheckpoint) return;
+  if(!pendingCheckpoint || Date.now()-answerOpenedAt<450) return;
   _doValidateCheckpoint(pendingCheckpoint.num, pendingCheckpoint.elapsed, pendingCheckpoint.pos, '');
   closeAnswerModal();
 }
@@ -1310,13 +1318,13 @@ function stopGPS() {
 }
 
 // Encode trace compacte pour QR (delta encoding, 5 décimales)
-function encodeTrace(pts) {
-  if (!pts || !pts.length) return '';
-  // Keep max 80 points (QR size limit)
+function encodeTrace(pts, maxPts = 80) {
+  if (!pts || !pts.length || maxPts < 2) return '';
+  // Limite de points (taille du QR)
   let sampled = pts;
-  if (pts.length > 80) {
-    const step = pts.length / 80;
-    sampled = Array.from({length: 80}, (_, i) => pts[Math.min(Math.floor(i * step), pts.length - 1)]);
+  if (pts.length > maxPts) {
+    const step = pts.length / maxPts;
+    sampled = Array.from({length: maxPts}, (_, i) => pts[Math.min(Math.floor(i * step), pts.length - 1)]);
   }
   const ref = sampled[0];
   const refLat = Math.round(ref.lat * 1e5);
@@ -1453,25 +1461,29 @@ function buildTraceDataURL(r, wPx, hPx) {
 }
 
 // ─── QR CODE ──────────────────────────────────────────
+// Le QR doit rester lisible par une caméra : on allège (trace GPS, longueur des réponses)
+// jusqu'à rester sous ~700 octets. Les réponses sont prioritaires sur la trace.
+const QR_TIERS = [ {trace:80, ans:30}, {trace:40, ans:30}, {trace:20, ans:30}, {trace:10, ans:24}, {trace:0, ans:24}, {trace:0, ans:12} ];
+const QR_BUDGET = 700;
+let qrTierUsed = 0;
 function buildQRPayload() {
-  // Laps : [num, timeMs, lat|null, lng|null, acc|null]
-  const laps = state.laps.map(l => [
-    l.num, Math.round(l.time),
-    l.pos ? Math.round(l.pos.lat*1e5) : null, l.pos ? Math.round(l.pos.lng*1e5) : null, l.pos ? l.pos.acc : null,
-    (l.answer || '').slice(0, 30)
-  ]);
-  const payload = {
-    v: 1,
-    n: state.prenom,
-    t: Math.round(state.finalTime),
-    nb: state.nbPostes,
-    vl: state.validated.length,
-    l: laps,
-    pr: state.projet.slice(),
-    d: new Date().toISOString().slice(0, 16),
-    g: encodeTrace(gpsTrace)
-  };
-  return JSON.stringify(payload);
+  let out = '';
+  for (let i = 0; i < QR_TIERS.length; i++) {
+    const t = QR_TIERS[i];
+    const laps = state.laps.map(l => [
+      l.num, Math.round(l.time),
+      l.pos ? Math.round(l.pos.lat*1e5) : null, l.pos ? Math.round(l.pos.lng*1e5) : null, l.pos ? l.pos.acc : null,
+      (l.answer || '').slice(0, t.ans)
+    ]);
+    out = JSON.stringify({
+      v: 1, n: state.prenom, t: Math.round(state.finalTime), nb: state.nbPostes, vl: state.validated.length,
+      l: laps, pr: state.projet.slice(), d: new Date().toISOString().slice(0, 16),
+      g: encodeTrace(gpsTrace, t.trace)
+    });
+    qrTierUsed = i;
+    if (new TextEncoder().encode(out).length <= QR_BUDGET) break;
+  }
+  return out;
 }
 
 function showQR() {
@@ -1482,24 +1494,26 @@ function showQR() {
   wrap.innerHTML = '';
 
   const payload = buildQRPayload();
+  const qrSize = Math.max(240, Math.min(310, window.innerWidth - 90));
   try {
     new QRCode(wrap, {
       text: payload,
-      width: 220, height: 220,
-      colorDark: '#1a3a2a', colorLight: '#ffffff',
-      correctLevel: QRCode.CorrectLevel.M
+      width: qrSize, height: qrSize,
+      colorDark: '#000000', colorLight: '#ffffff',
+      correctLevel: QRCode.CorrectLevel.L
     });
   } catch(e) {
-    wrap.innerHTML = '<p style="color:#e63946;font-size:13px;">Erreur QR : données trop volumineuses.<br>Essaie avec moins de 12 postes.</p>';
+    wrap.innerHTML = '<p style="color:#e63946;font-size:13px;">Erreur QR : données trop volumineuses.<br>Utilise le suivi en ligne ou réduis le nombre de postes.</p>';
   }
+  const qrNote = qrTierUsed > 0 ? '<br><span style="color:#b07a00;">ℹ QR allégé pour rester lisible (trace GPS réduite' + (QR_TIERS[qrTierUsed].trace === 0 ? ', sans trace' : '') + ').</span>' : '';
 
   const dateStr = new Date().toLocaleString('fr-FR', { day:'2-digit', month:'short', year:'numeric', hour:'2-digit', minute:'2-digit' });
   info.innerHTML = `
-    <strong style="display:block;margin-bottom:4px;">👤 ${state.prenom}</strong>
+    <strong style="display:block;margin-bottom:4px;">👤 ${esc(state.prenom)}</strong>
     ⏱ Temps : <strong>${fmtFull(state.finalTime)}</strong><br>
     🏁 Postes : <strong>${state.validated.length} / ${state.nbPostes}</strong><br>
     📍 Points GPS : <strong>${gpsTrace.length}</strong><br>
-    🗓 ${dateStr}`;
+    🗓 ${dateStr}${qrNote}`;
 }
 
 function closeQR() { document.getElementById('qr-overlay').style.display = 'none'; }
@@ -1508,36 +1522,73 @@ function closeQR() { document.getElementById('qr-overlay').style.display = 'none
 let scanInterval = null;
 let scanStream = null;
 
+let scanDetector = null, scanBusy = false;
+
+function scanError(html) {
+  const r = document.getElementById('scan-result');
+  r.style.display = 'block';
+  r.innerHTML = `<p style="color:#e63946;text-align:center;padding:16px;line-height:1.5;">${html}</p>`;
+}
+
 async function startScanner() {
   const overlay = document.getElementById('scan-overlay');
   const result = document.getElementById('scan-result');
+  // nettoie un éventuel scan précédent
+  clearInterval(scanInterval); scanInterval = null;
+  if (scanStream) { scanStream.getTracks().forEach(t => t.stop()); scanStream = null; }
   result.style.display = 'none'; result.innerHTML = '';
   overlay.style.display = 'flex';
 
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+    return scanError('La caméra n\'est pas disponible.<br><small>Ouvre l\'application depuis son adresse <b>https://</b> (pas depuis un fichier ou en http).</small>');
+  }
+  if (!('BarcodeDetector' in window) && typeof jsQR === 'undefined') {
+    return scanError('Le lecteur de QR n\'a pas pu se charger.<br><small>Vérifie ta connexion internet puis recharge la page.</small>');
+  }
   try {
-    scanStream = await navigator.mediaDevices.getUserMedia({
-      video: { facingMode: 'environment', width: { ideal: 640 }, height: { ideal: 480 } }
-    });
+    try {
+      scanStream = await navigator.mediaDevices.getUserMedia({
+        video: { facingMode: { ideal: 'environment' }, width: { ideal: 1920 }, height: { ideal: 1080 } }, audio: false
+      });
+    } catch (e1) {
+      if (e1 && (e1.name === 'NotAllowedError' || e1.name === 'SecurityError')) throw e1;
+      scanStream = await navigator.mediaDevices.getUserMedia({ video: true, audio: false }); // repli
+    }
+    // mise au point continue si l'appareil le permet
+    try { await scanStream.getVideoTracks()[0].applyConstraints({ advanced: [{ focusMode: 'continuous' }] }); } catch (e) {}
+    try { if ('BarcodeDetector' in window) scanDetector = new BarcodeDetector({ formats: ['qr_code'] }); } catch (e) { scanDetector = null; }
     const video = document.getElementById('scan-video');
-    video.srcObject = scanStream; video.play();
-    scanInterval = setInterval(() => scanFrame(video), 250);
-  } catch(e) {
-    document.getElementById('scan-result').style.display = 'block';
-    document.getElementById('scan-result').innerHTML = `<p style="color:#e63946;text-align:center;padding:16px;">Caméra inaccessible.<br><small>${e.message}</small></p>`;
+    video.srcObject = scanStream;
+    await video.play().catch(() => {});
+    scanInterval = setInterval(() => scanFrame(video), 200);
+  } catch (e) {
+    const denied = e && (e.name === 'NotAllowedError' || e.name === 'SecurityError');
+    scanError(denied
+      ? 'Accès à la caméra refusé.<br><small>Autorise la caméra pour ce site dans les réglages du navigateur, puis réessaie.</small>'
+      : 'Caméra inaccessible.<br><small>' + esc(e && e.message || '') + '</small>');
   }
 }
 
-function scanFrame(video) {
-  if (!video.videoWidth) return;
-  const canvas = document.getElementById('scan-canvas');
-  canvas.width = video.videoWidth; canvas.height = video.videoHeight;
-  const ctx = canvas.getContext('2d');
-  ctx.drawImage(video, 0, 0);
-  const img = ctx.getImageData(0, 0, canvas.width, canvas.height);
+async function scanFrame(video) {
+  if (scanBusy || !video.videoWidth) return;
+  scanBusy = true;
   try {
-    const code = jsQR(img.data, img.width, img.height, { inversionAttempts: 'dontInvert' });
-    if (code) { clearInterval(scanInterval); renderScanResult(code.data); }
-  } catch(e) {}
+    let data = null;
+    if (scanDetector) {
+      try { const codes = await scanDetector.detect(video); if (codes.length) data = codes[0].rawValue; } catch (e) {}
+    }
+    if (!data && typeof jsQR !== 'undefined') {
+      const canvas = document.getElementById('scan-canvas');
+      const scale = Math.min(1, 1280 / video.videoWidth);
+      canvas.width = Math.round(video.videoWidth * scale); canvas.height = Math.round(video.videoHeight * scale);
+      const ctx = canvas.getContext('2d', { willReadFrequently: true });
+      ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+      const img = ctx.getImageData(0, 0, canvas.width, canvas.height);
+      const code = jsQR(img.data, img.width, img.height, { inversionAttempts: 'attemptBoth' });
+      if (code) data = code.data;
+    }
+    if (data) { clearInterval(scanInterval); scanInterval = null; renderScanResult(data); }
+  } catch (e) {} finally { scanBusy = false; }
 }
 
 function stopScanner() {
@@ -1563,11 +1614,11 @@ function renderScanResult(raw) {
     let prev = 0;
     // Décoder les positions des postes (format [num, t, lat*1e5, lng*1e5, acc] ou [num, t])
     const cpPositions = sorted
-      .filter(lap => lap.length >= 4)
+      .filter(lap => lap.length >= 4 && lap[2] != null)
       .map(lap => ({ num: lap[0], lat: lap[2]/1e5, lng: lap[3]/1e5 }));
 
     const lapsHtml = sorted.map(lap => {
-      const [num, t, latE5, lngE5, acc] = lap;
+      const [num, t, latE5, lngE5, acc, ans] = lap;
       const sp = t - prev; prev = t;
       const gpsTag = latE5 != null
         ? `<span style="font-size:10px;color:rgba(116,198,157,.55);display:block;margin-top:2px;">📍 ${(latE5/1e5).toFixed(5)}, ${(lngE5/1e5).toFixed(5)}${acc ? ' <span style="opacity:.5">±'+acc+'m</span>' : ''}</span>`
@@ -1581,6 +1632,7 @@ function renderScanResult(raw) {
           <span style="font-family:'Bebas Neue',sans-serif;font-size:14px;color:white;">${fmtFull(t)}</span>
         </div>
         ${gpsTag}
+        ${ans ? `<div style="margin-top:4px;background:rgba(116,198,157,.1);border:1px solid rgba(116,198,157,.2);border-radius:8px;padding:5px 9px;font-size:12px;color:rgba(255,255,255,.75);">💬 ${esc(ans)}</div>` : ''}
       </div>`;
     }).join('');
 
@@ -1596,7 +1648,7 @@ function renderScanResult(raw) {
       <div style="display:flex;align-items:center;gap:10px;margin-bottom:14px;">
         <span style="font-size:32px;">${medal}</span>
         <div>
-          <p style="font-family:'Bebas Neue',sans-serif;font-size:24px;letter-spacing:.04em;color:white;line-height:1;">${r.n.toUpperCase()}</p>
+          <p style="font-family:'Bebas Neue',sans-serif;font-size:24px;letter-spacing:.04em;color:white;line-height:1;">${esc(r.n).toUpperCase()}</p>
           <p style="font-size:11px;color:rgba(255,255,255,.35);">📅 ${dateStr}</p>
         </div>
         <div style="margin-left:auto;text-align:right;">
@@ -1646,7 +1698,7 @@ function saveScannedRaceData(r) {
       answer: lap[5] || ''
     })),
     projet: r.pr || [], date: r.d ? r.d + ':00Z' : new Date().toISOString(),
-    complete: r.vl === r.nb, gpsTrace: r.g || '',
+    complete: r.vl === r.nb, gpsTrace: (typeof r.g === 'string') ? r.g : (r.g ? JSON.stringify(r.g) : ''),
     source: 'qr'
   };
   const arr = getLocalRaces();
@@ -1992,6 +2044,14 @@ function renderLive(){
   if (!live.fitted) liveFit();
 }
 
+// ─── Bloque le zoom par pincement (iOS) sauf sur la carte ───
+(function(){
+  const onMap = e => e.target && e.target.closest && e.target.closest('.leaflet-container');
+  ['gesturestart','gesturechange','gestureend'].forEach(ev =>
+    document.addEventListener(ev, e => { if (!onMap(e)) e.preventDefault(); }, { passive: false }));
+  document.addEventListener('touchmove', e => { if (e.touches.length > 1 && !onMap(e)) e.preventDefault(); }, { passive: false });
+})();
+
 // ─── INIT ─────────────────────────────────────────────
 renderPostesPreview();
 initCloudUI(); cloudFlush(); setTimeout(tryResumeRun, 400);
@@ -2023,7 +2083,7 @@ initCloudUI(); cloudFlush(); setTimeout(tryResumeRun, 400);
       <div style="position:absolute;top:50%;left:8px;right:8px;height:2px;background:linear-gradient(90deg,transparent,var(--lime),transparent);animation:scan-line 2s ease-in-out infinite;"></div>
     </div>
   </div>
-  <p style="color:rgba(255,255,255,.5);font-size:13px;margin-bottom:12px;">Pointe la caméra vers le QR code de l'élève</p>
+  <p style="color:rgba(255,255,255,.5);font-size:13px;margin-bottom:12px;">Pointe la caméra vers le QR code de l'élève<br><span style="font-size:11px;opacity:.7;">Luminosité de son écran au maximum, QR entier dans le cadre, tiens bien le téléphone.</span></p>
   <div id="scan-result" style="display:none;" class="scan-result-card"></div>
   <button onclick="stopScanner()" style="margin-top:14px;background:rgba(255,255,255,.1);border:1.5px solid rgba(255,255,255,.2);border-radius:12px;color:rgba(255,255,255,.6);font-family:'DM Sans',sans-serif;font-size:14px;padding:12px 24px;cursor:pointer;">Fermer le scanner</button>
 </div>
