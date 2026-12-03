@@ -1854,6 +1854,7 @@ function initCloudUI(){
 
 // L'écran peut être verrouillé par l'élève (économie de batterie) : au retour, on relance le GPS
 document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible' && live.code) liveRefresh().catch(() => {});
   if (!state.isRunning) return;
   if (document.visibilityState === 'hidden') { cloudStage(); cloudFlush(); persistRun(); }
   else { stopGPS(); startGPS(true); updateTimer(); cloudFlush(); }
@@ -1862,7 +1863,7 @@ window.addEventListener('pagehide', () => { if (state.isRunning) { cloudStage();
 window.addEventListener('online', cloudFlush);
 
 // ═══════════ CÔTÉ ENSEIGNANT ═══════════
-const live = { code: '', pin: '', since: 0, students: {}, cps: [], pts: {}, timer: null, map: null, layers: {}, cpLayer: null, fitted: false, sig: '' };
+const live = { srvSig: null, code: '', pin: '', since: 0, students: {}, cps: [], pts: {}, timer: null, map: null, layers: {}, cpLayer: null, fitted: false, sig: '' };
 const LIVE_COLORS = ['#e63946','#f0a500','#4cc9f0','#b5179e','#74c69d','#ff7b00','#4361ee','#f72585','#2a9d8f','#9b5de5'];
 
 // Courses issues du serveur, au même format que les courses locales (tableau, PDF… inchangés)
@@ -1912,7 +1913,7 @@ async function liveConnect(code, pin){
   pin = (typeof pin === 'string' ? pin : document.getElementById('live-pin').value);
   if (!code || !pin) return liveMsg('Code de séance et mot de passe requis.', true);
   liveMsg('Connexion…');
-  Object.assign(live, { code, pin, since: 0, students: {}, cps: [], pts: {}, sig: '', fitted: false });
+  Object.assign(live, { code, pin, since: 0, srvSig: null, students: {}, cps: [], pts: {}, sig: '', fitted: false });
   try {
     await liveRefresh(true);
   } catch (e) {
@@ -1934,21 +1935,24 @@ async function liveConnect(code, pin){
 }
 
 async function liveRefresh(){
-  const d = await rpc('teacher_fetch', { p_code: live.code, p_pin: live.pin, p_since: live.since });
-  live.students = {}; d.students.forEach(s => live.students[s.id] = s);
-  live.cps = d.checkpoints || [];
+  const d = await rpc('teacher_fetch', { p_code: live.code, p_pin: live.pin, p_since: live.since, p_sig: live.srvSig });
+  if (d.students) { // reçu seulement si quelque chose a changé
+    live.students = {}; d.students.forEach(s => live.students[s.id] = s);
+    live.cps = d.checkpoints || [];
+  }
+  live.srvSig = d.sig || null;
   (d.points || []).forEach(p => { (live.pts[p.s] = live.pts[p.s] || []).push(p); });
   live.since = d.max_id || live.since;
   const s = document.getElementById('live-status'); if (s) s.textContent = '● en direct — mis à jour ' + new Date().toLocaleTimeString('fr-FR');
   renderLive();
-  const sig = JSON.stringify([d.students.map(x => [x.id, x.finished]), live.cps.length]);
+  const sig = JSON.stringify([Object.values(live.students).map(x => [x.id, x.finished]), live.cps.length, live.cps.map(c => (c.answer || '').length).join()]);
   if (sig !== live.sig) { live.sig = sig; if (document.getElementById('screen-prof').classList.contains('active')) renderProfDashboard(); }
 }
 
 function liveOnOpen(){
   const panel = document.getElementById('live-panel'); if (!panel) return;
-  panel.style.display = CLOUD_ON ? '' : 'none';
-  if (!CLOUD_ON) return;
+  panel.style.display = '';
+  if (!CLOUD_ON) { liveMsg('⚠ Suivi en ligne non configuré : renseigne SUPABASE_URL et SUPABASE_KEY dans index.html (voir LISEZ-MOI).', true); return; }
   if (live.code) { liveRefresh().catch(() => {}); setTimeout(() => live.map && live.map.invalidateSize(), 150); return; }
   const c = localStorage.getItem(LIVE_CODE_KEY), p = sessionStorage.getItem(LIVE_PIN_KEY);
   if (c) document.getElementById('live-code').value = c;
@@ -1958,7 +1962,7 @@ function liveOnOpen(){
 function liveLogout(){
   clearInterval(live.timer);
   try { sessionStorage.removeItem(LIVE_PIN_KEY); } catch (e) {}
-  Object.assign(live, { code: '', pin: '', since: 0, students: {}, cps: [], pts: {}, sig: '', fitted: false });
+  Object.assign(live, { code: '', pin: '', since: 0, srvSig: null, students: {}, cps: [], pts: {}, sig: '', fitted: false });
   if (live.map) { Object.values(live.layers).forEach(l => { live.map.removeLayer(l.line); live.map.removeLayer(l.marker); }); live.layers = {}; if (live.cpLayer) live.cpLayer.clearLayers(); }
   document.getElementById('live-active').style.display = 'none';
   document.getElementById('live-login').style.display = 'block';
